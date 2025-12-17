@@ -22,6 +22,8 @@ export function setupDownloader() {
 
     codeInput.addEventListener('input', checkInputs);
 
+    let fetchedAssets = [];
+
     fetchBtn.addEventListener('click', async () => {
         const url = urlInput.value.trim();
         if (!url) {
@@ -29,42 +31,69 @@ export function setupDownloader() {
             return;
         }
 
-        updateStatus("Attempting to fetch via CORS proxy...", "info");
+        // Try to extract project ID from various WebSim URL formats
+        // Matches: /p/[id], /@[user]/[slug], or just the [id]
+        let projectId = '';
+        const pMatch = url.match(/\/p\/([a-zA-Z0-9_-]+)/);
+        const slugMatch = url.match(/\/@[a-zA-Z0-9_-]+\/([a-zA-Z0-9_-]+)/);
+        
+        if (pMatch) projectId = pMatch[1];
+        else if (slugMatch) projectId = slugMatch[1];
+        else projectId = url.split('/').pop();
+
+        updateStatus(`Fetching project ${projectId} internally...`, "info");
         
         try {
-            // Using allorigins.win to bypass CORS restrictions
-            const proxyUrl = `https://api.allorigins.win/get?url=${encodeURIComponent(url)}`;
-            const response = await fetch(proxyUrl);
+            // 1. Fetch project details to get the latest revision
+            const projectRes = await fetch(`/api/v1/projects/${projectId}`);
+            if (!projectRes.ok) throw new Error("Project not found or private");
+            const projectData = await projectRes.json();
             
-            if (!response.ok) throw new Error("Proxy service unavailable");
+            const revisionId = projectData.project.latest_revision_id;
             
-            const data = await response.json();
-            const html = data.contents;
+            // 2. Fetch assets for that revision
+            updateStatus(`Fetching revision ${revisionId} assets...`, "info");
+            const assetsRes = await fetch(`/api/v1/projects/${projectId}/revisions/${revisionId}/assets`);
+            if (!assetsRes.ok) throw new Error("Failed to fetch project assets");
+            const assetsData = await assetsRes.json();
             
-            if (!html) throw new Error("No content found at this URL");
+            fetchedAssets = assetsData.assets || [];
             
-            codeInput.value = html;
-            updateStatus("Successfully fetched project HTML via proxy!", "success");
+            // Look for index.html or find the first html file to display in the editor
+            const mainFile = fetchedAssets.find(a => a.path === 'index.html') || fetchedAssets.find(a => a.path.endsWith('.html'));
+            
+            if (mainFile) {
+                codeInput.value = mainFile.content;
+            } else if (fetchedAssets.length > 0) {
+                codeInput.value = fetchedAssets[0].content;
+            }
+            
+            updateStatus(`Successfully fetched ${fetchedAssets.length} assets!`, "success");
             checkInputs();
 
             // Play notification sound
             const audio = new Audio('/audio_notification.mp3');
-            audio.play().catch(e => console.log("Audio play deferred until user interaction", e));
+            audio.play().catch(e => console.log("Audio play deferred", e));
             
         } catch (err) {
-            console.error("Fetch failed:", err);
-            updateStatus("Proxy fetch failed. Please manually copy the source code (Ctrl+U) and paste it below.", "error");
+            console.error("Internal fetch failed:", err);
+            updateStatus(`Failed: ${err.message}. You can still paste code manually.`, "error");
         }
     });
 
     zipBtn.addEventListener('click', async () => {
-        const html = codeInput.value;
         const zip = new JSZip();
         
-        // Create basic structure
-        zip.file("index.html", html);
+        if (fetchedAssets.length > 0) {
+            // Use the actual fetched assets structure
+            fetchedAssets.forEach(asset => {
+                zip.file(asset.path, asset.content);
+            });
+        } else {
+            // Fallback to manual input if no assets were fetched
+            zip.file("index.html", codeInput.value);
+        }
         
-        // Generate Zip
         const content = await zip.generateAsync({ type: "blob" });
         const downloadUrl = URL.createObjectURL(content);
         
@@ -73,7 +102,7 @@ export function setupDownloader() {
         a.download = "websim-project.zip";
         a.click();
         
-        updateStatus("Project zipped and download started.", "success");
+        updateStatus("Full project package created and download started.", "success");
     });
 
     htmlBtn.addEventListener('click', () => {
