@@ -14,16 +14,29 @@ export function setupDownloader() {
     const zipBtn = document.getElementById('downloadZipBtn');
     const projectTitleEl = document.getElementById('projectTitle');
     const projectStatsEl = document.getElementById('projectStats');
+    const versionSelect = document.getElementById('versionSelect');
 
     let currentProject = null;
     let currentRevisions = [];
     let currentProjectId = null;
     let currentAssets = null; // Cache for assets to download
+    let currentAssetsVersion = null;
 
     // Event listeners
     searchBtn.addEventListener('click', handleSearch);
     projectInput.addEventListener('keypress', (e) => {
         if (e.key === 'Enter') handleSearch();
+    });
+    
+    // Auto-analyze on paste/input of valid URL
+    projectInput.addEventListener('input', (e) => {
+        const val = e.target.value.trim();
+        // Check for full WebSim URLs (id or slug format)
+        if (/(https?:\/\/)?(www\.)?websim\.(ai|com)\/(p\/[a-zA-Z0-9_-]{20}|@[^/]+\/[^/]+)/.test(val)) {
+            if (loading.classList.contains('hidden')) {
+                handleSearch();
+            }
+        }
     });
 
     tabBtns.forEach(btn => {
@@ -40,6 +53,7 @@ export function setupDownloader() {
         hideError();
         hideResults();
         currentAssets = null;
+        currentAssetsVersion = null;
 
         try {
             currentProjectId = parseProjectIdentifier(input);
@@ -73,6 +87,7 @@ export function setupDownloader() {
             audio.play().catch(() => {});
 
             displayResults();
+            populateVersionSelect();
         } catch (err) {
             console.error(err);
             showError(`Failed to fetch project. ${err.message}`);
@@ -90,19 +105,20 @@ export function setupDownloader() {
         
         try {
             const projectId = currentProject.project.id;
-            // Default to current version unless we have a specific one selected (future feature)
-            const version = currentProject.project.current_version;
+            // Use selected version or fallback to current
+            const selectedVersion = versionSelect.value ? parseInt(versionSelect.value) : currentProject.project.current_version;
+            
+            if (!selectedVersion) throw new Error("No version available to download.");
 
-            if (!version) throw new Error("No version available to download.");
-
-            // Fetch assets if not already cached
-            if (!currentAssets) {
-                const assetsData = await getAssets(projectId, version);
+            // Fetch assets if not already cached or if version changed
+            if (!currentAssets || currentAssetsVersion !== selectedVersion) {
+                const assetsData = await getAssets(projectId, selectedVersion);
                 currentAssets = assetsData.assets;
+                currentAssetsVersion = selectedVersion;
             }
 
             if (!currentAssets || currentAssets.length === 0) {
-                throw new Error("No assets found for this project.");
+                throw new Error(`No assets found for version ${selectedVersion}.`);
             }
 
             const zip = new JSZip();
@@ -115,7 +131,7 @@ export function setupDownloader() {
             
             const a = document.createElement('a');
             a.href = downloadUrl;
-            a.download = `${currentProject.project.title || 'websim-project'}.zip`;
+            a.download = `${currentProject.project.title || 'websim-project'}-v${selectedVersion}.zip`;
             a.click();
             
             // Clean up
@@ -128,6 +144,23 @@ export function setupDownloader() {
             zipBtn.innerHTML = btnOriginalText;
             createIcons({ icons: { Archive } });
         }
+    }
+
+    function populateVersionSelect() {
+        versionSelect.innerHTML = '';
+        
+        // Sort revisions newest first
+        const sorted = [...currentRevisions].sort((a, b) => b.project_revision.version - a.project_revision.version);
+        const currentVer = currentProject.project.current_version;
+
+        sorted.forEach(rev => {
+            const v = rev.project_revision.version;
+            const opt = document.createElement('option');
+            opt.value = v;
+            opt.textContent = `v${v}`;
+            if (v === currentVer) opt.selected = true;
+            versionSelect.appendChild(opt);
+        });
     }
 
     function parseProjectIdentifier(input) {
