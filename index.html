@@ -1,0 +1,97 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>WebSim Project Hub & Downloader</title>
+    <link rel="stylesheet" href="style.css">
+    <script type="importmap">
+    {
+      "imports": {
+        "jszip": "https://esm.sh/jszip",
+        "marked": "https://cdn.jsdelivr.net/npm/marked/lib/marked.esm.js",
+        "dompurify": "https://cdn.jsdelivr.net/npm/dompurify/dist/purify.es.min.js",
+        "lucide": "https://esm.sh/lucide"
+      }
+    }
+    </script>
+</head>
+<body>
+    <div id="app">
+        <header>
+            <div class="logo">
+                <i data-lucide="layers"></i>
+                <h1>WebSim Hub</h1>
+            </div>
+            <div class="user-profile" id="userProfile">
+                <!-- User info will be injected here -->
+            </div>
+        </header>
+
+        <main>
+            <section id="discovery">
+                <div class="section-header">
+                    <h2><i data-lucide="rss"></i> Shared Projects</h2>
+                    <button id="refreshComments" class="icon-btn"><i data-lucide="refresh-cw"></i></button>
+                </div>
+                <div class="tabs">
+                    <button class="tab-btn active" data-tab="all">All Comments</button>
+                    <button class="tab-btn" data-tab="tips">Tipped (Featured)</button>
+                    <button class="tab-btn" data-tab="links">Projects Only</button>
+                </div>
+                <div id="commentList" class="comment-feed">
+                    <div class="loader">Loading comments...</div>
+                </div>
+                <div class="post-controls">
+                    <button id="shareProjectBtn" class="primary-btn">
+                        <i data-lucide="share-2"></i> Share a Project
+                    </button>
+                </div>
+            </section>
+
+            <section id="downloader">
+                <div class="section-header">
+                    <h2><i data-lucide="download"></i> Project Downloader</h2>
+                </div>
+                <div class="download-card">
+                    <p class="hint">Paste a WebSim project URL or HTML code to package it as a ZIP.</p>
+                    <div class="input-group">
+                        <input type="text" id="projectUrlInput" placeholder="https://websim.ai/p/...">
+                        <button id="fetchProjectBtn" class="secondary-btn">Fetch</button>
+                    </div>
+                    <div class="or-divider"><span>OR</span></div>
+                    <textarea id="manualCodeInput" placeholder="Paste HTML code here..."></textarea>
+                    <div class="download-actions">
+                        <button id="downloadZipBtn" class="primary-btn" disabled>
+                            <i data-lucide="archive"></i> Download as .zip
+                        </button>
+                        <button id="downloadHtmlBtn" class="secondary-btn" disabled>
+                            <i data-lucide="file-code"></i> Download as .html
+                        </button>
+                    </div>
+                </div>
+                <div id="downloadStatus" class="status-box hidden"></div>
+            </section>
+        </main>
+
+        <footer>
+            <p>Shared via WebSim Comments API</p>
+        </footer>
+    </div>
+
+    <!-- Modals -->
+    <div id="modalOverlay" class="modal-overlay hidden">
+        <div class="modal">
+            <header class="modal-header">
+                <h3 id="modalTitle">Modal Title</h3>
+                <button id="closeModal" class="icon-btn"><i data-lucide="x"></i></button>
+            </header>
+            <div id="modalContent" class="modal-body"></div>
+        </div>
+    </div>
+
+    <script type="module" src="app.js"></script>
+<script defer src="https://static.cloudflareinsights.com/beacon.min.js/v8c78df7c7c0f484497ecbca7046644da1771523124516" integrity="sha512-8DS7rgIrAmghBFwoOTujcf6D9rXvH8xm8JQ1Ja01h9QX8EzXldiszufYa4IFfKdLUKTTrnSFXLDkUEOTrZQ8Qg==" data-cf-beacon='{"version":"2024.11.0","token":"4c6229722a6346bc8eb5cb0e5eae5d41","server_timing":{"name":{"cfCacheStatus":true,"cfEdge":true,"cfExtPri":true,"cfL4":true,"cfOrigin":true,"cfSpeedBrain":true},"location_startswith":null}}' crossorigin="anonymous"></script>
+</body>
+</html>
+
