@@ -113,17 +113,20 @@ export function setupDownloader() {
             // Fetch assets if not already cached or if version changed
             if (!currentAssets || currentAssetsVersion !== selectedVersion) {
                 const assetsData = await getAssets(projectId, selectedVersion);
-                currentAssets = assetsData.assets;
+                // Handle various API response structures
+                currentAssets = assetsData.assets || assetsData.project_assets || assetsData.data || [];
                 currentAssetsVersion = selectedVersion;
             }
 
-            if (!currentAssets || currentAssets.length === 0) {
+            if (!currentAssets || !Array.isArray(currentAssets) || currentAssets.length === 0) {
                 throw new Error(`No assets found for version ${selectedVersion}.`);
             }
 
             const zip = new JSZip();
             currentAssets.forEach(asset => {
-                zip.file(asset.path, asset.content);
+                if (asset.path) {
+                    zip.file(asset.path, asset.content || '');
+                }
             });
 
             const content = await zip.generateAsync({ type: "blob" });
@@ -494,12 +497,12 @@ export function setupDownloader() {
             // Reuse cache if available, otherwise fetch
             if (!currentAssets) {
                 const assetsData = await getAssets(projectId, version);
-                currentAssets = assetsData.assets;
+                currentAssets = assetsData.assets || assetsData.project_assets || assetsData.data || [];
             }
             
             const assets = currentAssets;
             
-            if (!assets || assets.length === 0) {
+            if (!assets || !Array.isArray(assets) || assets.length === 0) {
                 tabContent.innerHTML = '<p>No assets found.</p>';
                 return;
             }
@@ -511,20 +514,32 @@ export function setupDownloader() {
                 const assetItem = document.createElement('div');
                 assetItem.className = 'asset-item';
                 
-                const isImage = asset.content_type.startsWith('image/');
+                const contentType = asset.content_type || 'application/octet-stream';
+                const isImage = contentType.startsWith('image/');
+                const content = asset.content || '';
+                const contentLen = content.length;
+                
                 // Approximate size (not real without byte check)
-                const size = asset.content.length > 1024 ? Math.round(asset.content.length/1024) + 'KB' : asset.content.length + 'B';
+                const size = contentLen > 1024 ? Math.round(contentLen/1024) + 'KB' : contentLen + 'B';
+
+                let iconHtml = `<i data-lucide="file"></i>`;
+                
+                if (isImage && content) {
+                    try {
+                        const b64 = btoa(content);
+                        iconHtml = `<img src="data:${contentType};base64,${b64}" loading="lazy" />`;
+                    } catch (e) {
+                        iconHtml = `<i data-lucide="image"></i>`;
+                    }
+                }
 
                 assetItem.innerHTML = `
                     <div class="asset-icon">
-                        ${isImage 
-                            ? `<img src="data:${asset.content_type};base64,${btoa(asset.content)}" loading="lazy" />` // Note: We don't have real URLs here, content is text/string. If binary, this fails. Assuming text for now as per api.
-                            : `<i data-lucide="file"></i>`
-                        }
+                        ${iconHtml}
                     </div>
                     <div class="asset-info">
-                        <div class="asset-name">${asset.path}</div>
-                        <div class="asset-meta">${asset.content_type} • ${size}</div>
+                        <div class="asset-name">${asset.path || 'unnamed'}</div>
+                        <div class="asset-meta">${contentType} • ${size}</div>
                     </div>
                 `;
                 assetGrid.appendChild(assetItem);
