@@ -123,9 +123,35 @@ export function setupDownloader() {
             }
 
             const zip = new JSZip();
+            // Fetch content for all assets if missing
+            const fetchPromises = currentAssets.map(async (asset) => {
+                if ((!asset.content && !asset._blob) && asset.url) {
+                     try {
+                        const response = await fetch(asset.url);
+                        if (response.ok) {
+                            const type = asset.content_type || '';
+                            // Treat images/media as blobs, text as text
+                            if (type.startsWith('image/') || type.startsWith('audio/') || type.startsWith('video/')) {
+                                asset._blob = await response.blob();
+                            } else {
+                                asset.content = await response.text();
+                            }
+                        }
+                     } catch (e) {
+                         console.error(`Failed to fetch content for ${asset.path}`, e);
+                     }
+                }
+            });
+
+            await Promise.all(fetchPromises);
+
             currentAssets.forEach(asset => {
                 if (asset.path) {
-                    zip.file(asset.path, asset.content || '');
+                    if (asset._blob) {
+                        zip.file(asset.path, asset._blob);
+                    } else {
+                        zip.file(asset.path, asset.content || '');
+                    }
                 }
             });
 
@@ -608,7 +634,7 @@ export function setupDownloader() {
         }
     }
 
-    function viewAsset(asset) {
+    async function viewAsset(asset) {
         const overlay = document.getElementById('modalOverlay');
         const title = document.getElementById('modalTitle');
         const content = document.getElementById('modalContent');
@@ -616,42 +642,60 @@ export function setupDownloader() {
         if (!overlay || !title || !content) return;
         
         title.textContent = asset.path;
-        content.innerHTML = '';
+        content.innerHTML = '<div class="loader">Loading content...</div>';
+        overlay.classList.remove('hidden');
         
         const type = asset.content_type || 'text/plain';
         const isImage = type.startsWith('image/');
         const isAudio = type.startsWith('audio/');
+        const isVideo = type.startsWith('video/');
+        
+        // If content is missing but url exists, try to fetch it for text-based assets
+        if (!asset.content && asset.url && !isImage && !isAudio && !isVideo) {
+            try {
+                const response = await fetch(asset.url);
+                if (!response.ok) throw new Error("Failed to fetch content");
+                asset.content = await response.text();
+            } catch (e) {
+                console.error("Fetch error", e);
+            }
+        }
+
+        content.innerHTML = '';
         
         const viewerContainer = document.createElement('div');
         viewerContainer.className = 'asset-viewer';
         
         if (isImage) {
             const img = document.createElement('img');
-            // Try to use URL if available (likely valid for image assets)
             if (asset.url) {
                 img.src = asset.url;
-            } else {
+            } else if (asset.content) {
                 try {
                     img.src = `data:${type};base64,${btoa(asset.content)}`;
                 } catch {
-                    img.alt = "Image preview failed (invalid content)";
+                    img.alt = "Image preview failed";
                 }
+            } else {
+                img.alt = "No image source available";
             }
             viewerContainer.appendChild(img);
-        } else if (isAudio) {
-            const audio = document.createElement('audio');
-            audio.controls = true;
-            try {
-                audio.src = `data:${type};base64,${btoa(asset.content)}`;
-            } catch {
-                // fallback
+        } else if (isAudio || isVideo) {
+            const media = document.createElement(isAudio ? 'audio' : 'video');
+            media.controls = true;
+            if (asset.url) {
+                media.src = asset.url;
+            } else if (asset.content) {
+                 try {
+                    media.src = `data:${type};base64,${btoa(asset.content)}`;
+                } catch {}
             }
-            viewerContainer.appendChild(audio);
+            viewerContainer.appendChild(media);
         } else {
             // Text/Code
             const pre = document.createElement('pre');
             pre.className = 'code-viewer';
-            pre.textContent = asset.content || '(Empty)';
+            pre.textContent = asset.content || '(Empty or could not load content)';
             viewerContainer.appendChild(pre);
         }
         
@@ -664,20 +708,40 @@ export function setupDownloader() {
         const dlBtn = document.createElement('button');
         dlBtn.className = 'primary-btn';
         dlBtn.innerHTML = `<i data-lucide="download"></i> Download`;
-        dlBtn.onclick = () => {
-             const blob = new Blob([asset.content], { type: asset.content_type });
+        
+        dlBtn.onclick = async () => {
+            let blob;
+            if (asset.content) {
+                blob = new Blob([asset.content], { type: asset.content_type });
+            } else if (asset._blob) {
+                blob = asset._blob;
+            } else if (asset.url) {
+                try {
+                    dlBtn.innerHTML = `<div class="loader-spinner"></div> Downloading...`;
+                    const resp = await fetch(asset.url);
+                    blob = await resp.blob();
+                } catch (e) {
+                    alert("Download failed: " + e.message);
+                    dlBtn.innerHTML = `<i data-lucide="download"></i> Download`;
+                    return;
+                }
+            } else {
+                alert("No content available to download");
+                return;
+            }
+
              const url = URL.createObjectURL(blob);
              const a = document.createElement('a');
              a.href = url;
              a.download = asset.path.split('/').pop();
              a.click();
              setTimeout(() => URL.revokeObjectURL(url), 1000);
+             dlBtn.innerHTML = `<i data-lucide="download"></i> Download`;
         };
         
         actions.appendChild(dlBtn);
         content.appendChild(actions);
         
-        overlay.classList.remove('hidden');
         createIcons({ icons: { Download } });
     }
 
