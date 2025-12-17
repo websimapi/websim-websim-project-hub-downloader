@@ -1,7 +1,7 @@
 import JSZip from 'jszip';
 import confetti from 'canvas-confetti';
 import { getProjectById, getProjectBySlug, getAllProjectRevisions, getAssets } from './api.js';
-import { createIcons, Archive } from 'lucide';
+import { createIcons, Archive, Image, Music, File, Play } from 'lucide';
 
 export function setupDownloader() {
     const projectInput = document.getElementById('projectInput');
@@ -510,49 +510,102 @@ export function setupDownloader() {
             const assetGrid = document.createElement('div');
             assetGrid.className = 'asset-grid';
             
+            assets.sort((a, b) => {
+                // Sort by type then name
+                const extA = a.path.split('.').pop();
+                const extB = b.path.split('.').pop();
+                if (extA !== extB) return extA.localeCompare(extB);
+                return a.path.localeCompare(b.path);
+            });
+            
             assets.forEach(asset => {
                 const assetItem = document.createElement('div');
                 assetItem.className = 'asset-item';
                 
-                const contentType = asset.content_type || 'application/octet-stream';
-                const isImage = contentType.startsWith('image/');
+                const contentType = asset.content_type || 'text/plain';
                 const content = asset.content || '';
-                const contentLen = content.length;
                 
-                // Approximate size (not real without byte check)
-                const size = contentLen > 1024 ? Math.round(contentLen/1024) + 'KB' : contentLen + 'B';
+                // Calculate size accurately
+                const blob = new Blob([content]);
+                const sizeStr = formatBytes(blob.size);
+                
+                // Determine type for preview
+                const isImage = contentType.startsWith('image/');
+                const isAudio = contentType.startsWith('audio/');
+                const isCode = contentType.includes('javascript') || 
+                               contentType.includes('html') || 
+                               contentType.includes('css') || 
+                               contentType.includes('json') || 
+                               contentType.includes('markdown') ||
+                               asset.path.endsWith('.js') ||
+                               asset.path.endsWith('.css') ||
+                               asset.path.endsWith('.html') ||
+                               asset.path.endsWith('.md');
 
-                let iconHtml = `<i data-lucide="file"></i>`;
-                
-                if (isImage && content) {
+                let previewHtml = '';
+                let typeClass = 'file-generic';
+                let ext = asset.path.split('.').pop().toLowerCase();
+
+                if (isImage) {
+                    typeClass = 'file-image';
                     try {
+                        // Attempt base64 if needed, usually content is raw string from this API
                         const b64 = btoa(content);
-                        iconHtml = `<img src="data:${contentType};base64,${b64}" loading="lazy" />`;
+                        previewHtml = `<img src="data:${contentType};base64,${b64}" loading="lazy" alt="${asset.path}" />`;
                     } catch (e) {
-                        iconHtml = `<i data-lucide="image"></i>`;
+                        previewHtml = `<i data-lucide="image"></i>`;
                     }
+                } else if (isAudio) {
+                    typeClass = 'file-audio';
+                    previewHtml = `
+                        <div class="audio-preview">
+                            <i data-lucide="play" style="fill:white;"></i>
+                        </div>`;
+                } else if (isCode) {
+                    typeClass = 'file-code';
+                    if (ext === 'js') typeClass += ' code-js';
+                    else if (ext === 'css') typeClass += ' code-css';
+                    else if (ext === 'html') typeClass += ' code-html';
+                    else if (ext === 'md') typeClass += ' code-md';
+                    else if (ext === 'json') typeClass += ' code-json';
+                    
+                    const safeCode = escapeHtml(content.slice(0, 500));
+                    previewHtml = `<pre class="mini-code">${safeCode}</pre>`;
+                    previewHtml += `<div class="file-badge">${ext.toUpperCase()}</div>`;
+                } else {
+                     previewHtml = `<i data-lucide="file" size="32"></i>`;
+                     previewHtml += `<div class="file-badge">${ext.toUpperCase()}</div>`;
                 }
 
                 assetItem.innerHTML = `
-                    <div class="asset-icon">
-                        ${iconHtml}
+                    <div class="asset-preview ${typeClass}">
+                        ${previewHtml}
                     </div>
-                    <div class="asset-info">
-                        <div class="asset-name">${asset.path || 'unnamed'}</div>
-                        <div class="asset-meta">${contentType} • ${size}</div>
-                    </div>
+                    <div class="asset-name" title="${asset.path}">${asset.path}</div>
+                    <div class="asset-meta">${sizeStr}</div>
                 `;
+                
                 assetGrid.appendChild(assetItem);
             });
             
             tabContent.innerHTML = '';
             tabContent.appendChild(assetGrid);
-            createIcons({ icons: { Archive } }); // Re-init icons if needed
+            
+            createIcons({ icons: { Archive, Image, Music, File, Play } });
 
         } catch (err) {
             console.error("Error loading assets:", err);
             tabContent.innerHTML = `<p class="error-text">Error loading assets: ${err.message}</p>`;
         }
+    }
+
+    function formatBytes(bytes, decimals = 1) {
+        if (!+bytes) return '0 B';
+        const k = 1024;
+        const dm = decimals < 0 ? 0 : decimals;
+        const sizes = ['B', 'KB', 'MB', 'GB'];
+        const i = Math.floor(Math.log(bytes) / Math.log(k));
+        return `${parseFloat((bytes / Math.pow(k, i)).toFixed(dm))} ${sizes[i]}`;
     }
 
     function calculateModelUsageAndCost(revisions) {
