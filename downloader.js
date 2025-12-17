@@ -24,35 +24,76 @@ export function setupDownloader() {
 
     let fetchedAssets = [];
 
+    function parseWebSimUrl(url) {
+        try {
+            const urlObj = new URL(url.startsWith('http') ? url : `https://${url}`);
+            const pathname = urlObj.pathname;
+            
+            // Direct ID match (20 chars alphanumeric)
+            const idMatch = pathname.match(/^\/p\/([a-z0-9_-]{20})(?:\/(\d+))?$/);
+            if (idMatch) {
+                return {
+                    type: 'project',
+                    id: idMatch[1],
+                    version: idMatch[2] ? parseInt(idMatch[2]) : null
+                };
+            }
+            
+            // Slug match /@username/slug
+            const slugMatch = pathname.match(/^\/(@[a-zA-Z0-9_]{3,32})\/([a-zA-Z0-9-]{3,100})(?:\/(\d+))?$/);
+            if (slugMatch) {
+                return {
+                    type: 'slug',
+                    username: slugMatch[1].substring(1),
+                    slug: slugMatch[2],
+                    version: slugMatch[3] ? parseInt(slugMatch[3]) : null
+                };
+            }
+
+            // Fallback: try to find a 20-char ID in the string if it's not a full URL
+            const rawIdMatch = url.match(/([a-z0-9_-]{20})/);
+            if (rawIdMatch) {
+                return { type: 'project', id: rawIdMatch[1], version: null };
+            }
+
+            throw new Error('Could not parse WebSim URL');
+        } catch (err) {
+            throw new Error('Invalid URL format');
+        }
+    }
+
     fetchBtn.addEventListener('click', async () => {
-        const url = urlInput.value.trim();
-        if (!url) {
+        const urlInputVal = urlInput.value.trim();
+        if (!urlInputVal) {
             updateStatus("Please enter a valid URL.", "error");
             return;
         }
 
-        // Try to extract project ID from various WebSim URL formats
-        // Matches: /p/[id], /@[user]/[slug], or just the [id]
-        let projectId = '';
-        const pMatch = url.match(/\/p\/([a-zA-Z0-9_-]+)/);
-        const slugMatch = url.match(/\/@[a-zA-Z0-9_-]+\/([a-zA-Z0-9_-]+)/);
-        
-        if (pMatch) projectId = pMatch[1];
-        else if (slugMatch) projectId = slugMatch[1];
-        else projectId = url.split('/').pop();
-
-        updateStatus(`Fetching project ${projectId} internally...`, "info");
+        updateStatus(`Resolving project identity...`, "info");
         
         try {
-            // 1. Fetch project details to get the latest revision
-            const projectRes = await fetch(`/api/v1/projects/${projectId}`);
-            if (!projectRes.ok) throw new Error("Project not found or private");
-            const projectData = await projectRes.json();
-            
-            const revisionId = projectData.project.latest_revision_id;
-            
-            // 2. Fetch assets for that revision
-            updateStatus(`Fetching revision ${revisionId} assets...`, "info");
+            const parsed = parseWebSimUrl(urlInputVal);
+            let projectId = '';
+            let revisionId = parsed.version;
+
+            if (parsed.type === 'slug') {
+                const slugRes = await fetch(`/api/v1/users/${parsed.username}/slugs/${parsed.slug}`);
+                if (!slugRes.ok) throw new Error("Slug not found");
+                const slugData = await slugRes.json();
+                projectId = slugData.project.id;
+                if (!revisionId) revisionId = slugData.project.latest_revision_id;
+            } else {
+                projectId = parsed.id;
+                if (!revisionId) {
+                    const projectRes = await fetch(`/api/v1/projects/${projectId}`);
+                    if (!projectRes.ok) throw new Error("Project not found");
+                    const projectData = await projectRes.json();
+                    revisionId = projectData.project.latest_revision_id;
+                }
+            }
+
+            // 2. Fetch assets for that specific revision
+            updateStatus(`Fetching project ${projectId} (Revision ${revisionId}) assets...`, "info");
             const assetsRes = await fetch(`/api/v1/projects/${projectId}/revisions/${revisionId}/assets`);
             if (!assetsRes.ok) throw new Error("Failed to fetch project assets");
             const assetsData = await assetsRes.json();
