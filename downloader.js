@@ -1,7 +1,7 @@
 import JSZip from 'jszip';
 import confetti from 'canvas-confetti';
 import { getProjectById, getProjectBySlug, getAllProjectRevisions, getAssets } from './api.js';
-import { createIcons, Archive, Image, Music, File, Play } from 'lucide';
+import { createIcons, Archive, Image, Music, File, Play, Download, Code } from 'lucide';
 
 export function setupDownloader() {
     const projectInput = document.getElementById('projectInput');
@@ -526,8 +526,15 @@ export function setupDownloader() {
                 const content = asset.content || '';
                 
                 // Calculate size accurately
-                const blob = new Blob([content]);
-                const sizeStr = formatBytes(blob.size);
+                let size = asset.size;
+                if (typeof size === 'undefined' || size === null) {
+                    if (typeof content === 'string') {
+                        size = new Blob([content]).size;
+                    } else {
+                        size = 0;
+                    }
+                }
+                const sizeStr = formatBytes(size);
                 
                 // Determine type for preview
                 const isImage = contentType.startsWith('image/');
@@ -549,7 +556,6 @@ export function setupDownloader() {
                 if (isImage) {
                     typeClass = 'file-image';
                     try {
-                        // Attempt base64 if needed, usually content is raw string from this API
                         const b64 = btoa(content);
                         previewHtml = `<img src="data:${contentType};base64,${b64}" loading="lazy" alt="${asset.path}" />`;
                     } catch (e) {
@@ -585,18 +591,94 @@ export function setupDownloader() {
                     <div class="asset-meta">${sizeStr}</div>
                 `;
                 
+                // Click to view
+                assetItem.addEventListener('click', () => viewAsset(asset));
+
                 assetGrid.appendChild(assetItem);
             });
             
             tabContent.innerHTML = '';
             tabContent.appendChild(assetGrid);
             
-            createIcons({ icons: { Archive, Image, Music, File, Play } });
+            createIcons({ icons: { Archive, Image, Music, File, Play, Code } });
 
         } catch (err) {
             console.error("Error loading assets:", err);
             tabContent.innerHTML = `<p class="error-text">Error loading assets: ${err.message}</p>`;
         }
+    }
+
+    function viewAsset(asset) {
+        const overlay = document.getElementById('modalOverlay');
+        const title = document.getElementById('modalTitle');
+        const content = document.getElementById('modalContent');
+        
+        if (!overlay || !title || !content) return;
+        
+        title.textContent = asset.path;
+        content.innerHTML = '';
+        
+        const type = asset.content_type || 'text/plain';
+        const isImage = type.startsWith('image/');
+        const isAudio = type.startsWith('audio/');
+        
+        const viewerContainer = document.createElement('div');
+        viewerContainer.className = 'asset-viewer';
+        
+        if (isImage) {
+            const img = document.createElement('img');
+            // Try to use URL if available (likely valid for image assets)
+            if (asset.url) {
+                img.src = asset.url;
+            } else {
+                try {
+                    img.src = `data:${type};base64,${btoa(asset.content)}`;
+                } catch {
+                    img.alt = "Image preview failed (invalid content)";
+                }
+            }
+            viewerContainer.appendChild(img);
+        } else if (isAudio) {
+            const audio = document.createElement('audio');
+            audio.controls = true;
+            try {
+                audio.src = `data:${type};base64,${btoa(asset.content)}`;
+            } catch {
+                // fallback
+            }
+            viewerContainer.appendChild(audio);
+        } else {
+            // Text/Code
+            const pre = document.createElement('pre');
+            pre.className = 'code-viewer';
+            pre.textContent = asset.content || '(Empty)';
+            viewerContainer.appendChild(pre);
+        }
+        
+        content.appendChild(viewerContainer);
+        
+        // Actions
+        const actions = document.createElement('div');
+        actions.className = 'modal-actions';
+        
+        const dlBtn = document.createElement('button');
+        dlBtn.className = 'primary-btn';
+        dlBtn.innerHTML = `<i data-lucide="download"></i> Download`;
+        dlBtn.onclick = () => {
+             const blob = new Blob([asset.content], { type: asset.content_type });
+             const url = URL.createObjectURL(blob);
+             const a = document.createElement('a');
+             a.href = url;
+             a.download = asset.path.split('/').pop();
+             a.click();
+             setTimeout(() => URL.revokeObjectURL(url), 1000);
+        };
+        
+        actions.appendChild(dlBtn);
+        content.appendChild(actions);
+        
+        overlay.classList.remove('hidden');
+        createIcons({ icons: { Download } });
     }
 
     function formatBytes(bytes, decimals = 1) {
