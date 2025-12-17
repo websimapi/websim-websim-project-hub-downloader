@@ -25,26 +25,35 @@ export function setupDownloader() {
     fetchBtn.addEventListener('click', async () => {
         const url = urlInput.value.trim();
         if (!url) {
-            updateStatus("Please enter a valid WebSim URL.", "error");
+            updateStatus("Please enter a valid URL.", "error");
             return;
         }
 
-        updateStatus("Attempting to fetch... Note: Browser CORS may block direct fetching of external sites.", "info");
+        updateStatus("Attempting to fetch via CORS proxy...", "info");
         
         try {
-            // Note: In a browser environment, you can't fetch a different domain (websim.ai) 
-            // unless the server allows it via CORS. WebSim typically doesn't allow cross-origin 
-            // script-based fetching for source code extraction.
-            // However, we provide the instruction to the user.
+            // Using allorigins.win to bypass CORS restrictions
+            const proxyUrl = `https://api.allorigins.win/get?url=${encodeURIComponent(url)}`;
+            const response = await fetch(proxyUrl);
             
-            const response = await fetch(url);
-            if (!response.ok) throw new Error("CORS or Network error");
-            const html = await response.text();
+            if (!response.ok) throw new Error("Proxy service unavailable");
+            
+            const data = await response.json();
+            const html = data.contents;
+            
+            if (!html) throw new Error("No content found at this URL");
+            
             codeInput.value = html;
-            updateStatus("Successfully fetched project HTML!", "success");
+            updateStatus("Successfully fetched project HTML via proxy!", "success");
             checkInputs();
+
+            // Play notification sound
+            const audio = new Audio('/audio_notification.mp3');
+            audio.play().catch(e => console.log("Audio play deferred until user interaction", e));
+            
         } catch (err) {
-            updateStatus("CORS restricted. Please manually copy the source code of the project (Ctrl+U) and paste it below.", "error");
+            console.error("Fetch failed:", err);
+            updateStatus("Proxy fetch failed. Please manually copy the source code (Ctrl+U) and paste it below.", "error");
         }
     });
 
