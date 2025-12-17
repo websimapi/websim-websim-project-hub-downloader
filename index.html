@@ -11,7 +11,8 @@
         "jszip": "https://esm.sh/jszip",
         "marked": "https://cdn.jsdelivr.net/npm/marked/lib/marked.esm.js",
         "dompurify": "https://cdn.jsdelivr.net/npm/dompurify/dist/purify.es.min.js",
-        "lucide": "https://esm.sh/lucide"
+        "lucide": "https://esm.sh/lucide",
+        "canvas-confetti": "https://esm.sh/canvas-confetti"
       }
     }
     </script>
@@ -51,26 +52,45 @@
 
             <section id="downloader">
                 <div class="section-header">
-                    <h2><i data-lucide="download"></i> Project Downloader</h2>
+                    <h2><i data-lucide="search"></i> Project Inspector & Downloader</h2>
                 </div>
+                
                 <div class="download-card">
-                    <p class="hint">Paste a WebSim project URL or HTML code to package it as a ZIP.</p>
+                    <p class="hint">Enter a WebSim project URL, ID, or @username/slug to analyze and download.</p>
                     <div class="input-group">
-                        <input type="text" id="projectUrlInput" placeholder="https://websim.ai/p/...">
-                        <button id="fetchProjectBtn" class="secondary-btn">Fetch</button>
+                        <input type="text" id="projectInput" placeholder="https://websim.ai/p/...">
+                        <button id="searchBtn" class="primary-btn">Analyze</button>
                     </div>
-                    <div class="or-divider"><span>OR</span></div>
-                    <textarea id="manualCodeInput" placeholder="Paste HTML code here..."></textarea>
-                    <div class="download-actions">
-                        <button id="downloadZipBtn" class="primary-btn" disabled>
-                            <i data-lucide="archive"></i> Download as .zip
-                        </button>
-                        <button id="downloadHtmlBtn" class="secondary-btn" disabled>
-                            <i data-lucide="file-code"></i> Download as .html
-                        </button>
+                    <div id="loading" class="loader hidden">Fetching project data...</div>
+                    <div id="error" class="status-box error hidden"></div>
+                </div>
+
+                <div id="results" class="results-container hidden">
+                    <div class="project-header">
+                        <h3 id="projectTitle">Project Title</h3>
+                        <div class="project-actions">
+                            <button id="downloadZipBtn" class="primary-btn small-btn">
+                                <i data-lucide="archive"></i> Download ZIP
+                            </button>
+                        </div>
+                    </div>
+                    
+                    <div id="projectStats" class="stats-grid">
+                        <!-- Stats injected here -->
+                    </div>
+
+                    <div class="inspector-tabs">
+                        <button class="tab-btn active" data-tab="overview">Overview</button>
+                        <button class="tab-btn" data-tab="versions">Versions</button>
+                        <button class="tab-btn" data-tab="prompts">Prompts</button>
+                        <button class="tab-btn" data-tab="changelog">Changelog</button>
+                        <button class="tab-btn" data-tab="assets">Assets</button>
+                    </div>
+
+                    <div id="tab-content" class="tab-content">
+                        <!-- Content injected here -->
                     </div>
                 </div>
-                <div id="downloadStatus" class="status-box hidden"></div>
             </section>
         </main>
 

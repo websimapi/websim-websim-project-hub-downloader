@@ -1,193 +1,561 @@
 import JSZip from 'jszip';
-
-const API_BASE = '/api/v1';
-
-async function makeRequest(endpoint, options = {}) {
-    const response = await fetch(`${API_BASE}${endpoint}`, {
-        ...options,
-        headers: {
-            'Content-Type': 'application/json',
-            ...options.headers
-        }
-    });
-    
-    if (!response.ok) {
-        const errorText = await response.text();
-        throw new Error(`API Error ${response.status}: ${errorText}`);
-    }
-    
-    return response.json();
-}
-
-const api = {
-    getProjectById: (projectId) => makeRequest(`/projects/${projectId}`),
-    getProjectBySlug: (username, slug) => makeRequest(`/users/${username}/slugs/${slug}`),
-    getProjectRevisions: (projectId, params = {}) => {
-        const query = new URLSearchParams(params).toString();
-        return makeRequest(`/projects/${projectId}/revisions?${query}`);
-    },
-    getProjectRevision: (projectId, version) => makeRequest(`/projects/${projectId}/revisions/${version}`),
-    getAssets: (projectId, version) => makeRequest(`/projects/${projectId}/revisions/${version}/assets`),
-    getUser: (username) => makeRequest(`/users/${username}`)
-};
+import confetti from 'canvas-confetti';
+import { getProjectById, getProjectBySlug, getAllProjectRevisions, getAssets } from './api.js';
+import { createIcons, Archive } from 'lucide';
 
 export function setupDownloader() {
-    const urlInput = document.getElementById('projectUrlInput');
-    const codeInput = document.getElementById('manualCodeInput');
-    const fetchBtn = document.getElementById('fetchProjectBtn');
+    const projectInput = document.getElementById('projectInput');
+    const searchBtn = document.getElementById('searchBtn');
+    const loading = document.getElementById('loading');
+    const error = document.getElementById('error');
+    const results = document.getElementById('results');
+    const tabBtns = document.querySelectorAll('.inspector-tabs .tab-btn');
+    const tabContent = document.getElementById('tab-content');
     const zipBtn = document.getElementById('downloadZipBtn');
-    const htmlBtn = document.getElementById('downloadHtmlBtn');
-    const statusBox = document.getElementById('downloadStatus');
+    const projectTitleEl = document.getElementById('projectTitle');
+    const projectStatsEl = document.getElementById('projectStats');
 
-    function updateStatus(msg, type = 'info') {
-        statusBox.innerText = msg;
-        statusBox.className = `status-box ${type}`;
-        statusBox.classList.remove('hidden');
-    }
+    let currentProject = null;
+    let currentRevisions = [];
+    let currentProjectId = null;
+    let currentAssets = null; // Cache for assets to download
 
-    function checkInputs() {
-        const hasContent = codeInput.value.trim().length > 0;
-        zipBtn.disabled = !hasContent;
-        htmlBtn.disabled = !hasContent;
-    }
+    // Event listeners
+    searchBtn.addEventListener('click', handleSearch);
+    projectInput.addEventListener('keypress', (e) => {
+        if (e.key === 'Enter') handleSearch();
+    });
 
-    codeInput.addEventListener('input', checkInputs);
+    tabBtns.forEach(btn => {
+        btn.addEventListener('click', () => switchTab(btn.dataset.tab));
+    });
 
-    let fetchedAssets = [];
+    zipBtn.addEventListener('click', handleDownloadZip);
 
-    function parseWebSimUrl(url) {
+    async function handleSearch() {
+        const input = projectInput.value.trim();
+        if (!input) return;
+
+        showLoading();
+        hideError();
+        hideResults();
+        currentAssets = null;
+
         try {
-            const urlObj = new URL(url.startsWith('http') ? url : `https://${url}`);
-            const pathname = urlObj.pathname;
+            currentProjectId = parseProjectIdentifier(input);
             
-            const idMatch = pathname.match(/^\/p\/([a-z0-9_-]{20})(?:\/(\d+))?$/);
-            if (idMatch) {
-                return {
-                    type: 'project',
-                    id: idMatch[1],
-                    version: idMatch[2] ? parseInt(idMatch[2]) : null
-                };
-            }
-            
-            const slugMatch = pathname.match(/^\/(@[a-zA-Z0-9_]{3,32})\/([a-zA-Z0-9-]{3,100})(?:\/(\d+))?$/);
-            if (slugMatch) {
-                return {
-                    type: 'slug',
-                    username: slugMatch[1].substring(1),
-                    slug: slugMatch[2],
-                    version: slugMatch[3] ? parseInt(slugMatch[3]) : null
-                };
-            }
-
-            const rawIdMatch = url.match(/([a-z0-9_-]{20})/);
-            if (rawIdMatch) {
-                return { type: 'project', id: rawIdMatch[1], version: null };
-            }
-
-            throw new Error('Could not parse WebSim URL');
-        } catch (err) {
-            throw new Error('Invalid URL format');
-        }
-    }
-
-    fetchBtn.addEventListener('click', async () => {
-        const urlInputVal = urlInput.value.trim();
-        if (!urlInputVal) {
-            updateStatus("Please enter a valid URL.", "error");
-            return;
-        }
-
-        updateStatus(`Resolving project identity...`, "info");
-        
-        try {
-            const parsed = parseWebSimUrl(urlInputVal);
-            let projectId = '';
-            let revisionId = parsed.version;
-
-            if (parsed.type === 'slug') {
-                const slugData = await api.getProjectBySlug(parsed.username, parsed.slug);
-                projectId = slugData.project.id;
-                if (!revisionId) {
-                    revisionId = slugData.project.latest_revision_id;
-                }
+            let projectData;
+            if (currentProjectId.type === 'id') {
+                projectData = await getProjectById(currentProjectId.value);
             } else {
-                projectId = parsed.id;
-                if (!revisionId) {
-                    const projectData = await api.getProjectById(projectId);
-                    revisionId = projectData.project.latest_revision_id;
-                }
+                projectData = await getProjectBySlug(currentProjectId.username, currentProjectId.slug);
             }
 
-            if (!revisionId) {
-                throw new Error("Could not determine revision version or ID");
-            }
-
-            updateStatus(`Fetching project ${projectId} (Revision ${revisionId}) assets...`, "info");
-            const assetsData = await api.getAssets(projectId, revisionId);
+            // The project ID is needed for subsequent calls
+            const actualProjectId = projectData.project.id;
             
-            fetchedAssets = assetsData.assets || [];
+            // Parallel fetch for revisions to speed up UI
+            const allRevisions = await getAllProjectRevisions(actualProjectId);
             
-            // Look for index.html or find the first html file to display in the editor
-            const mainFile = fetchedAssets.find(a => a.path === 'index.html') || fetchedAssets.find(a => a.path.endsWith('.html'));
+            currentProject = projectData;
+            currentRevisions = allRevisions;
             
-            if (mainFile) {
-                codeInput.value = mainFile.content;
-            } else if (fetchedAssets.length > 0) {
-                codeInput.value = fetchedAssets[0].content;
-            }
-            
-            updateStatus(`Successfully fetched ${fetchedAssets.length} assets!`, "success");
-            checkInputs();
+            confetti({
+                particleCount: 100,
+                spread: 70,
+                origin: { y: 0.6 },
+                disableForReducedMotion: true
+            });
 
             // Play notification sound
             const audio = new Audio('/audio_notification.mp3');
-            audio.play().catch(e => console.log("Audio play deferred", e));
-            
-        } catch (err) {
-            console.error("Internal fetch failed:", err);
-            updateStatus(`Failed: ${err.message}. You can still paste code manually.`, "error");
-        }
-    });
+            audio.volume = 0.5;
+            audio.play().catch(() => {});
 
-    zipBtn.addEventListener('click', async () => {
-        const zip = new JSZip();
+            displayResults();
+        } catch (err) {
+            console.error(err);
+            showError(`Failed to fetch project. ${err.message}`);
+        } finally {
+            hideLoading();
+        }
+    }
+
+    async function handleDownloadZip() {
+        if (!currentProject) return;
         
-        if (fetchedAssets.length > 0) {
-            // Use the actual fetched assets structure
-            fetchedAssets.forEach(asset => {
+        const btnOriginalText = zipBtn.innerHTML;
+        zipBtn.disabled = true;
+        zipBtn.innerHTML = `<div class="loader-spinner"></div> Packaging...`;
+        
+        try {
+            const projectId = currentProject.project.id;
+            // Default to current version unless we have a specific one selected (future feature)
+            const version = currentProject.project.current_version;
+
+            if (!version) throw new Error("No version available to download.");
+
+            // Fetch assets if not already cached
+            if (!currentAssets) {
+                const assetsData = await getAssets(projectId, version);
+                currentAssets = assetsData.assets;
+            }
+
+            if (!currentAssets || currentAssets.length === 0) {
+                throw new Error("No assets found for this project.");
+            }
+
+            const zip = new JSZip();
+            currentAssets.forEach(asset => {
                 zip.file(asset.path, asset.content);
             });
+
+            const content = await zip.generateAsync({ type: "blob" });
+            const downloadUrl = URL.createObjectURL(content);
+            
+            const a = document.createElement('a');
+            a.href = downloadUrl;
+            a.download = `${currentProject.project.title || 'websim-project'}.zip`;
+            a.click();
+            
+            // Clean up
+            setTimeout(() => URL.revokeObjectURL(downloadUrl), 1000);
+
+        } catch (err) {
+            alert(`Download failed: ${err.message}`);
+        } finally {
+            zipBtn.disabled = false;
+            zipBtn.innerHTML = btnOriginalText;
+            createIcons({ icons: { Archive } });
+        }
+    }
+
+    function parseProjectIdentifier(input) {
+        // 1. Try to parse as a URL
+        try {
+            const url = new URL(input.startsWith('http') ? input : `https://${input}`);
+            const pathname = url.pathname;
+
+            // https://websim.com/p/PROJECT_ID...
+            const projectMatch = pathname.match(/^\/p\/([a-z0-9_-]{20})/);
+            if (projectMatch) {
+                return { type: 'id', value: projectMatch[1] };
+            }
+
+            // https://websim.com/@USERNAME/SLUG...
+            const slugMatch = pathname.match(/^\/(@[^/]+)\/([^/]+)/);
+            if (slugMatch) {
+                return { type: 'slug', username: slugMatch[1].substring(1), slug: slugMatch[2] };
+            }
+        } catch (e) {
+            // Not a valid URL, proceed to other checks
+        }
+
+        // 2. Try to parse as @username/slug
+        const atSlugMatch = input.match(/^@([^/]+)\/([^/]+)/);
+        if (atSlugMatch) {
+            return { type: 'slug', username: atSlugMatch[1], slug: atSlugMatch[2] };
+        }
+
+        // 3. Try to parse as username/slug
+        const slugMatch = input.match(/^([a-zA-Z0-9_]{3,32})\/([a-zA-Z0-9-]{3,50})$/);
+         if (slugMatch) {
+            return { type: 'slug', username: slugMatch[1], slug: slugMatch[2] };
+        }
+
+        // 4. Assume it's a project ID
+        if (/^[a-z0-9_-]{20}$/.test(input)) {
+            return { type: 'id', value: input };
+        }
+
+        throw new Error(`Invalid project identifier: "${input}".`);
+    }
+
+    function displayResults() {
+        if (!currentProject) return;
+
+        projectTitleEl.textContent = currentProject.project.title || 'Untitled Project';
+        displayProjectStats();
+        switchTab('overview');
+        showResults();
+    }
+
+    function displayProjectStats() {
+        const { views, likes, comments } = currentProject.project.stats;
+        
+        projectStatsEl.innerHTML = `
+            <div class="stat-item">
+                <div class="stat-value">${formatNumber(views)}</div>
+                <div class="stat-label">Views</div>
+            </div>
+            <div class="stat-item">
+                <div class="stat-value">${formatNumber(likes)}</div>
+                <div class="stat-label">Likes</div>
+            </div>
+            <div class="stat-item">
+                <div class="stat-value">${formatNumber(comments)}</div>
+                <div class="stat-label">Comments</div>
+            </div>
+        `;
+    }
+
+    function formatNumber(num) {
+        return num ? num.toLocaleString() : '0';
+    }
+
+    async function switchTab(tab) {
+        tabBtns.forEach(btn => {
+            if (btn.dataset.tab === tab) btn.classList.add('active');
+            else btn.classList.remove('active');
+        });
+
+        switch (tab) {
+            case 'overview':
+                await displayOverview();
+                break;
+            case 'versions':
+                await displayVersions();
+                break;
+            case 'prompts':
+                await displayPrompts();
+                break;
+            case 'changelog':
+                await displayChangelog();
+                break;
+            case 'assets':
+                await displayAssets();
+                break;
+        }
+    }
+
+    async function displayOverview() {
+        const { project, site } = currentProject;
+        const { uniqueModels, totalCost, modelUsage, perModel, deprecatedModels } = calculateModelUsageAndCost(currentRevisions);
+        
+        // Build usage bar HTML
+        let usageBarHtml = '';
+        if (Object.keys(perModel).length > 0) {
+            const palette = ['#6366f1', '#8b5cf6', '#ec4899', '#f43f5e', '#10b981', '#3b82f6', '#f59e0b'];
+            
+            // Bar 1: Credit Usage Percentage
+            let creditSegments = '';
+            const modelsWithCost = Object.entries(perModel).filter(([_, info]) => info.cost > 0);
+            
+            if (modelsWithCost.length > 0) {
+                let i = 0;
+                creditSegments = modelsWithCost.map(([model, info]) => {
+                    const color = palette[i++ % palette.length];
+                    return `<div class="usage-segment" title="${model}: ${info.cost}c (${info.costPercent}%)" style="flex:${info.costPercent};background:${color}"></div>`;
+                }).join('');
+            }
+
+            // Legend
+            const legendHtml = Object.entries(perModel).map(([model, info], idx) => {
+                 const color = palette[idx % palette.length];
+                 const isDeprecated = deprecatedModels.has(model);
+                 return `
+                    <div class="chart-legend-item">
+                        <span class="legend-dot" style="background:${color}"></span>
+                        <span class="legend-text">${model}${isDeprecated ? ' (deprecated)' : ''}</span>
+                        <span class="legend-val">${info.percent}%</span>
+                    </div>
+                 `;
+            }).join('');
+            
+            usageBarHtml = `
+                <div class="usage-bar-wrapper">
+                    <h4>Model Distribution</h4>
+                    <div class="usage-bar">${
+                        Object.entries(perModel).map(([model, info], idx) => {
+                             const color = palette[idx % palette.length];
+                             return `<div class="usage-segment" style="flex:${info.percent};background:${color}"></div>`;
+                        }).join('')
+                    }</div>
+                    <div class="chart-legend">${legendHtml}</div>
+                </div>
+            `;
+        }
+
+        tabContent.innerHTML = `
+            <div class="version-card">
+                <div class="version-meta">
+                    <div class="meta-item">
+                        <span class="meta-label">ID</span>
+                        <span class="meta-value copy-font">${project.id}</span>
+                    </div>
+                    <div class="meta-item">
+                        <span class="meta-label">Created</span>
+                        <span class="meta-value">${new Date(project.created_at).toLocaleDateString()}</span>
+                    </div>
+                    <div class="meta-item">
+                        <span class="meta-label">Version</span>
+                        <span class="meta-value">${project.current_version || 'N/A'}</span>
+                    </div>
+                </div>
+                ${project.description ? `<p class="project-desc">${project.description}</p>` : ''}
+            </div>
+
+            <div class="version-card">
+                <h3>Consumption</h3>
+                <div class="version-meta">
+                    <div class="meta-item">
+                        <span class="meta-label">Est. Cost</span>
+                        <span class="meta-value">${totalCost} credits</span>
+                    </div>
+                    <div class="meta-item">
+                        <span class="meta-label">Unique Models</span>
+                        <span class="meta-value">${uniqueModels.length}</span>
+                    </div>
+                </div>
+                ${usageBarHtml}
+            </div>
+        `;
+    }
+
+    async function displayVersions() {
+        tabContent.innerHTML = '';
+        
+        // Reverse sort (newest first)
+        const sorted = [...currentRevisions].sort((a, b) => b.project_revision.version - a.project_revision.version);
+
+        for (const { project_revision: revision } of sorted) {
+            const versionCard = document.createElement('div');
+            versionCard.className = 'version-card';
+            
+            versionCard.innerHTML = `
+                <div class="version-header">
+                    <h4 class="version-number">v${revision.version}</h4>
+                    <span class="version-date">${new Date(revision.created_at).toLocaleDateString()}</span>
+                </div>
+                <div class="version-meta">
+                    <div class="meta-item">
+                        <span class="meta-label">Author</span>
+                        <span class="meta-value">${revision.created_by.username}</span>
+                    </div>
+                    <div class="meta-item">
+                        <span class="meta-label">Multiplayer</span>
+                        <span class="meta-value">${revision.stats.multiplayer_count}</span>
+                    </div>
+                </div>
+            `;
+            
+            tabContent.appendChild(versionCard);
+        }
+    }
+
+    async function displayPrompts() {
+        tabContent.innerHTML = '';
+        const sorted = [...currentRevisions].sort((a, b) => b.project_revision.version - a.project_revision.version);
+
+        const promptVersions = sorted.filter(r => r.site && r.site.prompt && r.site.prompt.text);
+
+        if (promptVersions.length === 0) {
+            tabContent.innerHTML = '<div class="loader">No prompts found in history.</div>';
+            return;
+        }
+
+        for (const { site, project_revision: revision } of promptVersions) {
+            const versionCard = document.createElement('div');
+            versionCard.className = 'version-card';
+            
+            versionCard.innerHTML = `
+                <div class="version-header">
+                    <h4 class="version-number">v${revision.version}</h4>
+                    <span class="version-date">${new Date(revision.created_at).toLocaleDateString()}</span>
+                </div>
+                <div class="meta-item" style="margin-bottom:0.5rem">
+                    <span class="meta-label">Model:</span>
+                    <span class="meta-value">${site.model || 'Unknown'}</span>
+                </div>
+                <div class="prompt-history">${escapeHtml(site.prompt.text)}</div>
+            `;
+            
+            tabContent.appendChild(versionCard);
+        }
+    }
+
+    async function displayChangelog() {
+        tabContent.innerHTML = '';
+
+        // Oldest to newest for diffing, then reverse for display
+        const sorted = [...currentRevisions].sort((a, b) => a.project_revision.version - b.project_revision.version);
+        
+        if (sorted.length === 0) {
+            tabContent.innerHTML = '<div class="loader">No revisions found.</div>';
+            return;
+        }
+
+        const changelogItems = [];
+        let lastPromptText = null;
+
+        for (const { site, project_revision: revision } of sorted) {
+            const promptText = site?.prompt?.text || '';
+            
+            // Only show entries where prompt changed or it's the first one
+            if (lastPromptText !== null && promptText === lastPromptText) {
+                continue;
+            }
+
+            const model = site?.model || 'N/A';
+            const date = new Date(revision.created_at).toLocaleDateString();
+
+            const diffHtml = lastPromptText !== null 
+                ? getDiff(lastPromptText, promptText) 
+                : `<pre>${escapeHtml(promptText)}</pre>`;
+
+            changelogItems.unshift(`
+                <div class="changelog-item">
+                    <div class="changelog-header">
+                        <span class="version-badge">v${revision.version}</span>
+                        <span class="meta-value">${model}</span>
+                        <span class="changelog-date">${date}</span>
+                    </div>
+                    <div class="prompt-diff">${diffHtml}</div>
+                </div>
+            `);
+            
+            lastPromptText = promptText;
+        }
+
+        if (changelogItems.length === 0) {
+             tabContent.innerHTML = '<div class="loader">No prompt changes detected.</div>';
         } else {
-            // Fallback to manual input if no assets were fetched
-            zip.file("index.html", codeInput.value);
+             tabContent.innerHTML = changelogItems.join('');
+        }
+    }
+
+    function getDiff(oldStr, newStr) {
+        const oldLines = oldStr.split('\n');
+        const newLines = newStr.split('\n');
+        let html = '';
+        
+        // Simple diff: just iterate max lines
+        const maxLines = Math.max(oldLines.length, newLines.length);
+        
+        for (let i = 0; i < maxLines; i++) {
+            const oldLine = oldLines[i];
+            const newLine = newLines[i];
+
+            if (oldLine !== newLine) {
+                if (oldLine !== undefined) html += `<span class="diff-del">- ${escapeHtml(oldLine)}</span>\n`;
+                if (newLine !== undefined) html += `<span class="diff-add">+ ${escapeHtml(newLine)}</span>\n`;
+            } else {
+                html += `  ${escapeHtml(newLine)}\n`;
+            }
+        }
+        return `<pre>${html}</pre>`;
+    }
+
+    async function displayAssets() {
+        tabContent.innerHTML = '<div class="loader">Fetching assets...</div>';
+        
+        try {
+            const projectId = currentProject.project.id;
+            const version = currentProject.project.current_version;
+
+            if (!version) {
+                 tabContent.innerHTML = '<p>No version available.</p>';
+                return;
+            }
+
+            // Reuse cache if available, otherwise fetch
+            if (!currentAssets) {
+                const assetsData = await getAssets(projectId, version);
+                currentAssets = assetsData.assets;
+            }
+            
+            const assets = currentAssets;
+            
+            if (!assets || assets.length === 0) {
+                tabContent.innerHTML = '<p>No assets found.</p>';
+                return;
+            }
+            
+            const assetGrid = document.createElement('div');
+            assetGrid.className = 'asset-grid';
+            
+            assets.forEach(asset => {
+                const assetItem = document.createElement('div');
+                assetItem.className = 'asset-item';
+                
+                const isImage = asset.content_type.startsWith('image/');
+                // Approximate size (not real without byte check)
+                const size = asset.content.length > 1024 ? Math.round(asset.content.length/1024) + 'KB' : asset.content.length + 'B';
+
+                assetItem.innerHTML = `
+                    <div class="asset-icon">
+                        ${isImage 
+                            ? `<img src="data:${asset.content_type};base64,${btoa(asset.content)}" loading="lazy" />` // Note: We don't have real URLs here, content is text/string. If binary, this fails. Assuming text for now as per api.
+                            : `<i data-lucide="file"></i>`
+                        }
+                    </div>
+                    <div class="asset-info">
+                        <div class="asset-name">${asset.path}</div>
+                        <div class="asset-meta">${asset.content_type} • ${size}</div>
+                    </div>
+                `;
+                assetGrid.appendChild(assetItem);
+            });
+            
+            tabContent.innerHTML = '';
+            tabContent.appendChild(assetGrid);
+            createIcons({ icons: { Archive } }); // Re-init icons if needed
+
+        } catch (err) {
+            console.error("Error loading assets:", err);
+            tabContent.innerHTML = `<p class="error-text">Error loading assets: ${err.message}</p>`;
+        }
+    }
+
+    function calculateModelUsageAndCost(revisions) {
+        const modelCosts = {
+            'kimi-k2': 0, 'gemini-2.5-pro': 100, 'gpt-5': 100, 'sonnet-4': 500,
+            'sonnet-4-thinking': 800, 'gemini-2.5-flash-thinking': 0, 
+            'gpt-5-mini': 0, 'gemini-flash-thinking': 0, 'sonnet-3.7': 100,
+            'gpt-4.1': 100, 'sonnet-3.7-thinking': 200
+        };
+
+        const deprecatedModels = new Set(['sonnet-3.7', 'gpt-4.1', 'haiku', 'gemini-flash', 'sonnet-3.7-thinking']);
+        
+        let totalCost = 0;
+        const modelUsage = {};
+
+        for (const { site } of revisions) {
+            if (site && site.model) {
+                const model = site.model;
+                modelUsage[model] = (modelUsage[model] || 0) + 1;
+                totalCost += modelCosts[model] || 0;
+            }
         }
         
-        const content = await zip.generateAsync({ type: "blob" });
-        const downloadUrl = URL.createObjectURL(content);
+        const uniqueModels = Object.keys(modelUsage);
+        const perModel = {};
+        const totalUses = Object.values(modelUsage).reduce((s, v) => s + v, 0) || 1;
         
-        const a = document.createElement('a');
-        a.href = downloadUrl;
-        a.download = "websim-project.zip";
-        a.click();
+        for (const m of uniqueModels) {
+            const uses = modelUsage[m];
+            const cost = (modelCosts[m] || 0) * uses;
+            perModel[m] = {
+                uses,
+                cost,
+                percent: Math.round((uses / totalUses) * 100),
+                costPercent: totalCost > 0 ? Math.round((cost / totalCost) * 100) : 0
+            };
+        }
         
-        updateStatus("Full project package created and download started.", "success");
-    });
+        return { uniqueModels, totalCost, modelUsage, perModel, deprecatedModels };
+    }
 
-    htmlBtn.addEventListener('click', () => {
-        const html = codeInput.value;
-        const blob = new Blob([html], { type: 'text/html' });
-        const downloadUrl = URL.createObjectURL(blob);
-        
-        const a = document.createElement('a');
-        a.href = downloadUrl;
-        a.download = "websim-project.html";
-        a.click();
-        
-        updateStatus("HTML file download started.", "success");
-    });
+    function escapeHtml(str) {
+        if (!str) return '';
+        return str.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+    }
 
-    return {
-        checkInputs
-    };
+    function showLoading() { loading.classList.remove('hidden'); }
+    function hideLoading() { loading.classList.add('hidden'); }
+    function showError(msg) { error.textContent = msg; error.classList.remove('hidden'); }
+    function hideError() { error.classList.add('hidden'); }
+    function showResults() { results.classList.remove('hidden'); }
+    function hideResults() { results.classList.add('hidden'); }
 }
 
